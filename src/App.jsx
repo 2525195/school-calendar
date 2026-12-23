@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 
 const STORAGE_KEY = 'belluzzi-school-calendar-v1';
 const SESSION_KEY = 'belluzzi-school-calendar-session';
+const SEED_MARKER_KEY = 'belluzzi-school-calendar-seed-v1';
 const DEMO_USERS = [
   { email: 'docente@belluzzi.edu.it', password: 'docente123', name: 'Docente', role: 'Docente' },
   { email: 'studente@belluzzi.edu.it', password: 'studente123', name: 'Studente', role: 'Studente' },
@@ -70,7 +71,28 @@ const initialData = {
 function readData() {
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (stored && Array.isArray(stored.events) && Array.isArray(stored.circulars)) return stored;
+    if (stored && Array.isArray(stored.events) && Array.isArray(stored.circulars)) {
+      if (!localStorage.getItem(SEED_MARKER_KEY)) {
+        const eventIds = new Set(stored.events.map((event) => event.id));
+        const circularIds = new Set(stored.circulars.map((circular) => circular.id));
+        const migrated = {
+          ...stored,
+          events: [
+            ...stored.events,
+            ...seedEvents.filter((event) => !eventIds.has(event.id)),
+          ],
+          circulars: [
+            ...stored.circulars,
+            ...initialData.circulars.filter((circular) => !circularIds.has(circular.id)),
+          ],
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+        localStorage.setItem(SEED_MARKER_KEY, 'true');
+        return migrated;
+      }
+      return stored;
+    }
+    localStorage.setItem(SEED_MARKER_KEY, 'true');
   } catch (error) {
     console.error('Impossibile leggere i dati salvati:', error);
   }
