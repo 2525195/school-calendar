@@ -228,13 +228,10 @@ function App() {
   });
   const [data, setData] = useState(readData);
   const [selectedClass, setSelectedClass] = useState(readClassFilter);
-  const [activePage, setActivePage] = useState('calendar');
   const [loginError, setLoginError] = useState('');
   const [search, setSearch] = useState('');
   const [selectedCircular, setSelectedCircular] = useState(null);
   const [toast, setToast] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [calendarFocusDate, setCalendarFocusDate] = useState('');
   const classOptions = useMemo(
     () => [...new Set([...CLASS_OPTIONS, ...data.events.map(getEventClass).filter(Boolean)])].sort(),
     [data.events],
@@ -343,11 +340,6 @@ function App() {
       const saved = saveData({ ...data, events: [...data.events, ...extractedEvents], circulars: [circular, ...data.circulars] });
       if (!saved) return null;
       if (targetClass) changeClassFilter(targetClass);
-      if (extractedEvents.length) {
-        const firstEvent = [...extractedEvents].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))[0];
-        setCalendarFocusDate(firstEvent.date);
-        setActivePage('calendar');
-      }
       notify(extractedEvents.length
         ? `Circolare importata: aggiunti automaticamente ${extractedEvents.length} eventi al calendario.`
         : targetClass
@@ -397,83 +389,38 @@ function App() {
     );
   }
 
-  const navItems = [
-    { id: 'dashboard', label: 'Panoramica', icon: '⌂' },
-    { id: 'calendar', label: 'Calendario', icon: '▦' },
-    { id: 'circulars', label: 'Circolari', icon: '▤' },
-  ];
-
   return (
-    <div className="app-shell">
-      <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
-        <a className="sidebar-brand" href="#dashboard" onClick={() => setActivePage('dashboard')}>
+    <div className="single-page-app">
+      <header className="app-header">
+        <a className="app-wordmark" href="#calendario" aria-label="School Calendar, inizio">
           <span className="brand-mark small">SC</span>
           <span><strong>School Calendar</strong><small>Belluzzi da Vinci</small></span>
         </a>
-        <div className="nav-caption">MENU PRINCIPALE</div>
-        <nav aria-label="Navigazione principale">
-          {navItems.map((item) => (
-            <button
-              className={`nav-link ${activePage === item.id ? 'nav-active' : ''}`}
-              key={item.id}
-              onClick={() => { setActivePage(item.id); setMenuOpen(false); }}
-            >
-              <span className="nav-icon" aria-hidden="true">{item.icon}</span>{item.label}
-              {item.id === 'circulars' && <span className="nav-count">{data.circulars.length}</span>}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="offline-card"><span className="online-dot" /> PWA pronta all’uso<small>Alcune funzioni richiedono internet</small></div>
-          <div className="user-card">
-            <div className="avatar">{user.name[0]}</div>
-            <div className="user-info"><strong>{user.name}</strong><small>{user.role}</small></div>
-            <button className="logout-button" onClick={handleLogout} aria-label="Esci">↗</button>
-          </div>
-        </div>
-      </aside>
-      <main className="main-area">
-        <header className="topbar">
-          <button className="menu-toggle" onClick={() => setMenuOpen(!menuOpen)} aria-label="Apri navigazione">☰</button>
-          <div className="breadcrumb">Area personale <span>/</span> {navItems.find((item) => item.id === activePage)?.label}</div>
-          <div className="topbar-date">{formatItalianDate(new Date().toISOString().slice(0, 10), { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-        </header>
-
-        <div className="page-content">
-          {activePage === 'dashboard' && (
-            <Dashboard
-              user={user}
-              events={data.events.filter((item) => matchesSelectedClass(item, selectedClass))}
-              circulars={data.circulars}
-              setActivePage={setActivePage}
-              setSelectedCircular={setSelectedCircular}
-            />
-          )}
-          {activePage === 'calendar' && (
-            <CalendarPage
-              events={data.events}
-              selectedClass={selectedClass}
-              classOptions={classOptions}
-              calendarFocusDate={calendarFocusDate}
-              onChangeClass={changeClassFilter}
-              onImportCircular={importCircular}
-              onAddEvent={addEvent}
-              onDeleteEvent={deleteEvent}
-            />
-          )}
-          {activePage === 'circulars' && (
-            <CircularsPage
-              circulars={data.circulars}
-              search={search}
-              setSearch={setSearch}
-              onImport={importCircular}
-              onDelete={deleteCircular}
-              onSelect={setSelectedCircular}
-            />
-          )}
-        </div>
-        <footer className="page-footer">School Calendar <span>•</span> Progetto didattico · Istituto Belluzzi da Vinci</footer>
+        <span className="header-date">{formatItalianDate(new Date().toISOString().slice(0, 10), { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+        <div className="header-user"><span>{user.name}</span><button className="logout-button" onClick={handleLogout} aria-label="Esci">↗</button></div>
+      </header>
+      <main className="page-content" id="calendario">
+        <CalendarPage
+          events={data.events}
+          selectedClass={selectedClass}
+          classOptions={classOptions}
+          onChangeClass={changeClassFilter}
+          onImportCircular={importCircular}
+          onAddEvent={addEvent}
+          onDeleteEvent={deleteEvent}
+        />
+        <details className="archive-disclosure">
+          <summary>Archivio circolari <span>{data.circulars.length}</span></summary>
+          <CircularsPage
+            circulars={data.circulars}
+            search={search}
+            setSearch={setSearch}
+            onDelete={deleteCircular}
+            onSelect={setSelectedCircular}
+          />
+        </details>
       </main>
+      <footer className="page-footer">School Calendar <span>•</span> Istituto Belluzzi da Vinci</footer>
       {selectedCircular && <CircularModal circular={selectedCircular} onClose={() => setSelectedCircular(null)} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
@@ -489,53 +436,6 @@ function PageHeading({ eyebrow, title, description, actions }) {
   );
 }
 
-function Dashboard({ user, events, circulars, setActivePage, setSelectedCircular }) {
-  const upcoming = useMemo(
-    () => events.filter((item) => item.date >= new Date().toISOString().slice(0, 10))
-      .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`)).slice(0, 4),
-    [events],
-  );
-  const monthEvents = events.filter((item) => item.date.startsWith(new Date().toISOString().slice(0, 7))).length;
-  return (
-    <>
-      <section className="welcome-banner">
-        <div><span className="welcome-label">BENVENUTO NELLA TUA AREA</span><h1>Ciao, {user.name} <span aria-hidden="true">✦</span></h1><p>Tieni sotto controllo gli appuntamenti e le comunicazioni della scuola.</p></div>
-        <div className="welcome-illustration" aria-hidden="true"><span>▦</span><i>✦</i></div>
-      </section>
-      <div className="stats-grid">
-        <StatCard label="Impegni questo mese" value={monthEvents} detail="Nel calendario" icon="▦" tone="red" />
-        <StatCard label="Circolari archiviate" value={circulars.length} detail="Disponibili offline" icon="▤" tone="gold" />
-        <StatCard label="Prossimi appuntamenti" value={upcoming.length} detail="Da consultare" icon="◷" tone="blue" />
-      </div>
-      <div className="dashboard-grid">
-        <section className="panel upcoming-panel">
-          <div className="panel-heading"><div><h2>Prossimi appuntamenti</h2><p>Le attività in programma</p></div><button className="text-button" onClick={() => setActivePage('calendar')}>Apri calendario →</button></div>
-          {upcoming.length === 0 ? <EmptyState title="Nessun impegno in programma" text="Aggiungi un appuntamento dal calendario." /> : (
-            <div className="upcoming-list">
-              {upcoming.map((item) => <EventRow key={item.id} event={item} />)}
-            </div>
-          )}
-        </section>
-        <section className="panel circular-panel">
-          <div className="panel-heading"><div><h2>Ultime circolari</h2><p>Comunicazioni a portata di mano</p></div><button className="text-button" onClick={() => setActivePage('circulars')}>Vedi archivio →</button></div>
-          <div className="recent-circulars">
-            {circulars.slice(0, 3).map((item) => (
-              <button className="recent-circular" key={item.id} onClick={() => setSelectedCircular(item)}>
-                <span className="document-icon">▤</span><span className="recent-circular-text"><strong>{item.name}</strong><small>{formatItalianDate(item.date)}</small></span><span className="row-arrow">→</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      </div>
-      <section className="tip-banner"><span className="tip-icon">i</span><div><strong>Un unico spazio per la scuola</strong><p>Importa PDF testuali, documenti DOCX o immagini: il testo viene estratto direttamente nel tuo browser.</p></div><button className="button button-secondary" onClick={() => setActivePage('circulars')}>Importa circolare</button></section>
-    </>
-  );
-}
-
-function StatCard({ label, value, detail, icon, tone }) {
-  return <article className="stat-card"><span className={`stat-icon ${tone}`}>{icon}</span><div><p>{label}</p><strong>{value}</strong><small>{detail}</small></div></article>;
-}
-
 function EventRow({ event, onDelete }) {
   return (
     <article className="event-row">
@@ -546,12 +446,9 @@ function EventRow({ event, onDelete }) {
   );
 }
 
-function CalendarPage({ events, selectedClass, classOptions, calendarFocusDate, onChangeClass, onImportCircular, onAddEvent, onDeleteEvent }) {
-  const [visibleMonth, setVisibleMonth] = useState(() => {
-    const initialDate = calendarFocusDate ? new Date(`${calendarFocusDate}T12:00:00`) : new Date();
-    return new Date(initialDate.getFullYear(), initialDate.getMonth(), 1);
-  });
-  const [selectedDate, setSelectedDate] = useState(() => calendarFocusDate || new Date().toISOString().slice(0, 10));
+function CalendarPage({ events, selectedClass, classOptions, onChangeClass, onImportCircular, onAddEvent, onDeleteEvent }) {
+  const [visibleMonth, setVisibleMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [showForm, setShowForm] = useState(false);
   const [importClass, setImportClass] = useState('');
   const monthYear = `${visibleMonth.getFullYear()}-${String(visibleMonth.getMonth() + 1).padStart(2, '0')}`;
@@ -648,12 +545,10 @@ function EventForm({ onSubmit, onCancel, classOptions }) {
   );
 }
 
-function CircularsPage({ circulars, search, setSearch, onImport, onDelete, onSelect }) {
+function CircularsPage({ circulars, search, setSearch, onDelete, onSelect }) {
   const filtered = circulars.filter((item) => `${item.name} ${item.text}`.toLowerCase().includes(search.toLowerCase()));
   return (
     <>
-      <PageHeading eyebrow="DOCUMENTI SCOLASTICI" title="Archivio circolari" description="Importa, cerca e consulta i documenti scolastici. I file vengono elaborati sul dispositivo." actions={<label className="button button-primary upload-button">＋ Importa documento<input type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp" onChange={onImport} /></label>} />
-      <section className="upload-hint"><span className="upload-hint-icon">↥</span><div><strong>Gli eventi finiscono in calendario da soli</strong><p>Leggo testo, date, orari e classi del documento e aggiungo gli appuntamenti riconosciuti. PDF testuali, DOCX e immagini PNG/JPG/WEBP · massimo 15 MB. Per i PDF scansionati carica un’immagine della pagina.</p></div></section>
       <section className="panel archive-panel">
         <div className="archive-toolbar"><div><h2>Tutti i documenti <span className="soft-count">{filtered.length}</span></h2><p>Ricerca per titolo o contenuto estratto</p></div><label className="search-field"><span aria-hidden="true">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cerca circolari..." aria-label="Cerca circolari" /></label></div>
         {filtered.length === 0 ? <EmptyState title="Nessuna circolare trovata" text={search ? 'Prova con un altro termine di ricerca.' : 'Importa un documento per creare il tuo archivio.'} /> : (

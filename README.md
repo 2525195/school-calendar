@@ -18,9 +18,9 @@ Le credenziali sono pubbliche nel codice e non costituiscono un'autenticazione s
 
 ## Funzioni
 
-- Dashboard, calendario mensile e gestione appuntamenti.
+- Schermata unica con calendario mensile, filtro classe, caricamento circolare e dettagli del giorno.
 - Vista calendario mensile con pannello a fianco per scegliere la classe, importare una circolare e vedere gli eventi del giorno.
-- Importando una circolare, l'app estrae date, orari e classi riconoscibili, salva gli eventi e apre il calendario sul primo appuntamento trovato. In fase di importazione si può limitare il documento a una classe; il filtro classe resta salvato tra le visite. Verifica sempre gli eventi estratti, perché i formati delle circolari possono variare.
+- Importando una circolare, l'app estrae date, orari e classi riconoscibili e salva gli eventi direttamente nel calendario. In fase di importazione si può limitare il documento a una classe; il filtro classe resta salvato tra le visite. Verifica sempre gli eventi estratti, perché i formati delle circolari possono variare.
 - Accesso demo anche con pulsanti rapidi Docente/Studente; il modulo normalizza email e spazi ai bordi della password.
 - Archivio con ricerca e importazione di PDF testuali, DOCX, PNG, JPG/JPEG e WEBP.
 - PDF.js e Mammoth estraggono il testo; Tesseract.js applica OCR tradizionale alle immagini e alle pagine PDF scansionate. Non viene usata AI generativa.
