@@ -20,6 +20,7 @@ Le credenziali sono pubbliche nel codice e non costituiscono un'autenticazione s
 
 - Dashboard, calendario mensile e gestione appuntamenti.
 - Filtro classe persistente, applicato ai contrassegni del calendario e ai riepiloghi; i nuovi appuntamenti possono essere associati a una classe.
+- Importando una circolare, l'app estrae date, orari e classi riconoscibili e aggiunge gli eventi al calendario; il filtro propone anche le classi trovate nei documenti. Verifica sempre gli eventi estratti, perché i formati delle circolari possono variare.
 - Accesso demo anche con pulsanti rapidi Docente/Studente; il modulo normalizza email e spazi ai bordi della password.
 - Archivio con ricerca e importazione di PDF testuali, DOCX, PNG, JPG/JPEG e WEBP.
 - PDF.js e Mammoth estraggono il testo; Tesseract.js applica OCR tradizionale alle immagini. Non viene usata AI generativa.
