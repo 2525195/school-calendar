@@ -30,7 +30,7 @@ function getEventClass(event) {
   return event.title.match(/consiglio di classe\s+([0-9][a-z](?:-[a-z])?)/i)?.[1]?.toUpperCase() ?? '';
 }
 
-export function extractCircularEvents(text, fileName, existingEvents = []) {
+export function extractCircularEvents(text, fileName, existingEvents = [], targetClass = '') {
   const datePattern = /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?|\d{1,2}\s+(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)(?:\s+\d{4})?)\b/gi;
   const classPattern = /(?<![A-Z0-9])([1-5])\s*([A-Z])(?:\s*[-/]\s*([A-Z]))?(?![A-Za-z0-9])/gi;
   const timePattern = /\b(?:[01]?\d|2[0-3])[:.][0-5]\d\b/g;
@@ -40,8 +40,14 @@ export function extractCircularEvents(text, fileName, existingEvents = []) {
   const inferredYear = explicitYears[0] ?? new Date().getFullYear();
   const events = [];
   let activeDate = null;
+  let activeTitle = '';
 
   for (const line of lines) {
+    if (eventWords.test(line)) {
+      activeTitle = line.match(/consigli? di classe/i)?.[0]
+        ? 'Consiglio di classe'
+        : line.match(eventWords)?.[0] ?? '';
+    }
     const dateMatches = [...line.matchAll(datePattern)];
     let eventDates = [];
     if (dateMatches.length) {
@@ -75,11 +81,17 @@ export function extractCircularEvents(text, fileName, existingEvents = []) {
       .replace(datePattern, '')
       .replace(timePattern, '')
       .replace(classPattern, '')
+      .replace(/[\t|]+/g, ' ')
       .replace(/\s+/g, ' ')
       .replace(/^[\s:;,–-]+|[\s:;,–-]+$/g, '');
-    const title = titleText.slice(0, 100) || (classes.length ? 'Appuntamento' : fileName.replace(/\.[^.]+$/, ''));
+    const title = titleText.slice(0, 100) || activeTitle || (classes.length ? 'Appuntamento' : fileName.replace(/\.[^.]+$/, ''));
     for (const date of eventDates) {
-      for (const className of (classes.length ? [...new Set(classes)] : [''])) {
+      const eventClasses = targetClass
+        ? classes.length
+          ? classes.includes(targetClass) ? [targetClass] : []
+          : [targetClass]
+        : (classes.length ? [...new Set(classes)] : ['']);
+      for (const className of eventClasses) {
         const eventTitle = className ? `${title} ${className}` : title;
         const time = times[0] ?? '';
         const endTime = times[1] ?? '';

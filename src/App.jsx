@@ -106,7 +106,12 @@ function readData() {
 function readClassFilter() {
   try {
     const stored = localStorage.getItem(CLASS_FILTER_KEY);
-    return stored === 'all' || CLASS_OPTIONS.includes(stored) ? stored : 'all';
+    const savedData = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    const options = new Set([
+      ...CLASS_OPTIONS,
+      ...(Array.isArray(savedData?.events) ? savedData.events.map(getEventClass).filter(Boolean) : []),
+    ]);
+    return stored === 'all' || options.has(stored) ? stored : 'all';
   } catch (error) {
     console.error('Impossibile leggere il filtro classe:', error);
     return 'all';
@@ -120,7 +125,7 @@ function getEventClass(event) {
 
 function matchesSelectedClass(event, selectedClass) {
   const eventClass = getEventClass(event);
-  return selectedClass === 'all' || !eventClass || eventClass === selectedClass;
+  return selectedClass === 'all' || eventClass === selectedClass;
 }
 
 function formatItalianDate(value, options = { day: 'numeric', month: 'long', year: 'numeric' }) {
@@ -141,29 +146,53 @@ async function extractDocumentText(file, onProgress) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl.default;
     const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
     const pages = [];
-    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-      const page = await pdf.getPage(pageNumber);
-      const content = await page.getTextContent();
-      const lines = [];
-      let currentY = null;
-      let currentLine = '';
-      for (const item of content.items) {
-        const y = item.transform?.[5] ?? currentY;
-        if (currentY !== null && y !== null && Math.abs(y - currentY) > 3) {
-          lines.push(currentLine);
-          currentLine = '';
+    let ocrWorker = null;
+    try {
+      for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+        const page = await pdf.getPage(pageNumber);
+        const content = await page.getTextContent();
+        const rows = [];
+        for (const item of content.items) {
+          if (!item.str.trim()) continue;
+          const x = item.transform?.[4] ?? 0;
+          const y = item.transform?.[5] ?? 0;
+          let row = rows.find((candidate) => Math.abs(candidate.y - y) <= 2.5);
+          if (!row) {
+            row = { y, items: [] };
+            rows.push(row);
+          }
+          row.items.push({ x, text: item.str });
         }
-        currentLine += `${currentLine ? ' ' : ''}${item.str}`;
-        currentY = y;
-        if (item.hasEOL) {
-          lines.push(currentLine);
-          currentLine = '';
-          currentY = null;
+        const pageText = rows
+          .sort((a, b) => b.y - a.y)
+          .map((row) => row.items.sort((a, b) => a.x - b.x).map((item) => item.text).join(' '))
+          .join('\n');
+        if (pageText.trim().length >= 30) {
+          pages.push(pageText);
+        } else {
+          if (!ocrWorker) {
+            const { createWorker } = await import('tesseract.js');
+            onProgress('PDF senza testo: avvio OCR italiano...');
+            ocrWorker = await createWorker('ita', 1, {
+              logger: ({ status, progress }) => onProgress(`${status}${progress ? ` ${Math.round(progress * 100)}%` : ''}`),
+            });
+          }
+          const viewport = page.getViewport({ scale: 1.7 });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.ceil(viewport.width);
+          canvas.height = Math.ceil(viewport.height);
+          const context = canvas.getContext('2d');
+          if (!context) throw new Error('Impossibile preparare la pagina PDF per il riconoscimento del testo.');
+          await page.render({ canvasContext: context, viewport }).promise;
+          const recognized = await ocrWorker.recognize(canvas);
+          pages.push(recognized.data.text || pageText);
+          canvas.width = 0;
+          canvas.height = 0;
         }
+        onProgress(`Lettura PDF: pagina ${pageNumber} di ${pdf.numPages}`);
       }
-      if (currentLine) lines.push(currentLine);
-      pages.push(lines.join('\n'));
-      onProgress(`Lettura PDF: pagina ${pageNumber} di ${pdf.numPages}`);
+    } finally {
+      if (ocrWorker) await ocrWorker.terminate();
     }
     return pages.join('\n\n');
   }
@@ -199,12 +228,13 @@ function App() {
   });
   const [data, setData] = useState(readData);
   const [selectedClass, setSelectedClass] = useState(readClassFilter);
-  const [activePage, setActivePage] = useState('dashboard');
+  const [activePage, setActivePage] = useState('calendar');
   const [loginError, setLoginError] = useState('');
   const [search, setSearch] = useState('');
   const [selectedCircular, setSelectedCircular] = useState(null);
   const [toast, setToast] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [calendarFocusDate, setCalendarFocusDate] = useState('');
   const classOptions = useMemo(
     () => [...new Set([...CLASS_OPTIONS, ...data.events.map(getEventClass).filter(Boolean)])].sort(),
     [data.events],
@@ -285,22 +315,22 @@ function App() {
     saveData({ ...data, events: data.events.filter((item) => item.id !== id) });
   }
 
-  async function importCircular(event) {
+  async function importCircular(event, targetClass = '') {
     const file = event.target.files?.[0];
-    if (!file) return;
+    if (!file) return null;
     const maxSize = 15 * 1024 * 1024;
     if (file.size > maxSize) {
       notify('Il file supera il limite di 15 MB.');
       event.target.value = '';
-      return;
+      return null;
     }
     setToast('Estrazione del testo in corso...');
     try {
       const text = await extractDocumentText(file, setToast);
       if (!text.trim()) {
-        throw new Error('Non è stato trovato testo. I PDF scansionati non sono supportati: carica un’immagine per usare l’OCR.');
+        throw new Error('Non è stato trovato testo nella circolare. Prova con un PDF più leggibile o un’immagine nitida.');
       }
-      const extractedEvents = extractCircularEvents(text, file.name, data.events);
+      const extractedEvents = extractCircularEvents(text, file.name, data.events, targetClass);
       const circular = {
         id: crypto.randomUUID(),
         name: file.name,
@@ -311,13 +341,23 @@ function App() {
         extractedEvents: extractedEvents.length,
       };
       const saved = saveData({ ...data, events: [...data.events, ...extractedEvents], circulars: [circular, ...data.circulars] });
-      if (!saved) return;
+      if (!saved) return null;
+      if (targetClass) changeClassFilter(targetClass);
+      if (extractedEvents.length) {
+        const firstEvent = [...extractedEvents].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))[0];
+        setCalendarFocusDate(firstEvent.date);
+        setActivePage('calendar');
+      }
       notify(extractedEvents.length
         ? `Circolare importata: aggiunti automaticamente ${extractedEvents.length} eventi al calendario.`
-        : 'Circolare archiviata, ma non sono stati riconosciuti eventi con data. Controlla il testo estratto.');
+        : targetClass
+          ? `Circolare archiviata. Non ho trovato eventi riconoscibili per la classe ${targetClass}; controlla il testo estratto.`
+          : 'Circolare archiviata, ma non sono stati riconosciuti nuovi eventi. Potrebbero essere già presenti o il formato potrebbe non essere leggibile.');
+      return extractedEvents;
     } catch (error) {
       console.error('Importazione circolare non riuscita:', error);
       notify(error.message || 'Impossibile leggere il documento.');
+      return null;
     } finally {
       event.target.value = '';
     }
@@ -396,10 +436,6 @@ function App() {
         <header className="topbar">
           <button className="menu-toggle" onClick={() => setMenuOpen(!menuOpen)} aria-label="Apri navigazione">☰</button>
           <div className="breadcrumb">Area personale <span>/</span> {navItems.find((item) => item.id === activePage)?.label}</div>
-          <label className="class-filter"><span>La mia classe</span><select value={selectedClass} onChange={(event) => changeClassFilter(event.target.value)} aria-label="Filtra gli appuntamenti per classe">
-            <option value="all">Tutte</option>
-            {classOptions.map((className) => <option key={className} value={className}>{className}</option>)}
-          </select></label>
           <div className="topbar-date">{formatItalianDate(new Date().toISOString().slice(0, 10), { weekday: 'long', day: 'numeric', month: 'long' })}</div>
         </header>
 
@@ -414,7 +450,16 @@ function App() {
             />
           )}
           {activePage === 'calendar' && (
-            <CalendarPage events={data.events} selectedClass={selectedClass} classOptions={classOptions} onAddEvent={addEvent} onDeleteEvent={deleteEvent} />
+            <CalendarPage
+              events={data.events}
+              selectedClass={selectedClass}
+              classOptions={classOptions}
+              calendarFocusDate={calendarFocusDate}
+              onChangeClass={changeClassFilter}
+              onImportCircular={importCircular}
+              onAddEvent={addEvent}
+              onDeleteEvent={deleteEvent}
+            />
           )}
           {activePage === 'circulars' && (
             <CircularsPage
@@ -501,10 +546,14 @@ function EventRow({ event, onDelete }) {
   );
 }
 
-function CalendarPage({ events, selectedClass, classOptions, onAddEvent, onDeleteEvent }) {
-  const [visibleMonth, setVisibleMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+function CalendarPage({ events, selectedClass, classOptions, calendarFocusDate, onChangeClass, onImportCircular, onAddEvent, onDeleteEvent }) {
+  const [visibleMonth, setVisibleMonth] = useState(() => {
+    const initialDate = calendarFocusDate ? new Date(`${calendarFocusDate}T12:00:00`) : new Date();
+    return new Date(initialDate.getFullYear(), initialDate.getMonth(), 1);
+  });
+  const [selectedDate, setSelectedDate] = useState(() => calendarFocusDate || new Date().toISOString().slice(0, 10));
   const [showForm, setShowForm] = useState(false);
+  const [importClass, setImportClass] = useState('');
   const monthYear = `${visibleMonth.getFullYear()}-${String(visibleMonth.getMonth() + 1).padStart(2, '0')}`;
   const days = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 0).getDate();
   const firstDay = (new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1).getDay() + 6) % 7;
@@ -514,30 +563,67 @@ function CalendarPage({ events, selectedClass, classOptions, onAddEvent, onDelet
   function moveMonth(amount) {
     setVisibleMonth(new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + amount, 1));
   }
+  async function handleCircularImport(event) {
+    const extractedEvents = await onImportCircular(event, importClass);
+    if (!extractedEvents?.length) return;
+    const firstEvent = [...extractedEvents].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))[0];
+    setVisibleMonth(new Date(`${firstEvent.date}T12:00:00`));
+    setSelectedDate(firstEvent.date);
+  }
   return (
     <>
-      <PageHeading eyebrow="ORGANIZZAZIONE" title="Calendario scolastico" description="Consulta gli impegni e organizza le attività della comunità scolastica." actions={<button className="button button-primary" onClick={() => setShowForm(!showForm)}>＋ Nuovo appuntamento</button>} />
+      <PageHeading eyebrow="CALENDARIO SCOLASTICO" title="I tuoi impegni" description="Importa una circolare: gli eventi riconosciuti compariranno subito nel calendario." actions={<button className="button button-secondary" onClick={() => setShowForm(!showForm)}>＋ Aggiungi evento</button>} />
       {showForm && <EventForm classOptions={classOptions} onSubmit={(event) => { onAddEvent(event); setShowForm(false); }} onCancel={() => setShowForm(false)} />}
-      <div className="calendar-layout">
+      <div className="calendar-workspace">
         <section className="panel calendar-panel">
-          <div className="calendar-toolbar"><div><h2>{MONTHS[visibleMonth.getMonth()]} <span>{visibleMonth.getFullYear()}</span></h2><p>{monthEvents.length} appuntamenti nel mese</p></div><div className="month-controls"><button className="icon-button" onClick={() => moveMonth(-1)} aria-label="Mese precedente">‹</button><button className="today-button" onClick={() => { const today = new Date(); setVisibleMonth(new Date(today.getFullYear(), today.getMonth(), 1)); setSelectedDate(today.toISOString().slice(0, 10)); }}>Oggi</button><button className="icon-button" onClick={() => moveMonth(1)} aria-label="Mese successivo">›</button></div></div>
+          <div className="calendar-toolbar"><div><span className="calendar-kicker">VISTA MENSILE</span><h2>{MONTHS[visibleMonth.getMonth()]} <span>{visibleMonth.getFullYear()}</span></h2><p>{monthEvents.length} eventi {selectedClass === 'all' ? 'in questo mese' : `per la classe ${selectedClass}`}</p></div><div className="month-controls"><button className="icon-button" onClick={() => moveMonth(-1)} aria-label="Mese precedente">‹</button><button className="today-button" onClick={() => { const today = new Date(); setVisibleMonth(new Date(today.getFullYear(), today.getMonth(), 1)); setSelectedDate(today.toISOString().slice(0, 10)); }}>Oggi</button><button className="icon-button" onClick={() => moveMonth(1)} aria-label="Mese successivo">›</button></div></div>
           <div className="calendar-grid" role="grid" aria-label={`${MONTHS[visibleMonth.getMonth()]} ${visibleMonth.getFullYear()}`}>
             {WEEKDAYS.map((day) => <div className="weekday" key={day}>{day}</div>)}
             {Array.from({ length: firstDay }, (_, index) => <div className="day-cell empty" key={`empty-${index}`} />)}
             {Array.from({ length: days }, (_, index) => {
               const date = `${monthYear}-${String(index + 1).padStart(2, '0')}`;
-              const count = visibleEvents.filter((item) => item.date === date).length;
-              return <button key={date} className={`day-cell ${selectedDate === date ? 'day-selected' : ''} ${date === new Date().toISOString().slice(0, 10) ? 'day-today' : ''}`} onClick={() => setSelectedDate(date)} aria-label={`${index + 1} ${MONTHS[visibleMonth.getMonth()]}, ${count} appuntamenti`}>
-                <span>{index + 1}</span>{count > 0 && <i className="day-dot">{count > 3 ? '3+' : count}</i>}
+              const dayItems = visibleEvents.filter((item) => item.date === date);
+              return <button key={date} className={`day-cell ${selectedDate === date ? 'day-selected' : ''} ${date === new Date().toISOString().slice(0, 10) ? 'day-today' : ''} ${dayItems.length ? 'day-has-events' : ''}`} onClick={() => setSelectedDate(date)} aria-label={`${index + 1} ${MONTHS[visibleMonth.getMonth()]}, ${dayItems.length} appuntamenti`}>
+                <span>{index + 1}</span>{dayItems.length > 0 && <i className="day-dot" aria-hidden="true" />}
               </button>;
             })}
           </div>
-          <div className="calendar-legend"><span className="legend-dot" /> Giorni con appuntamenti</div>
+          <div className="calendar-legend"><span className="legend-dot" /> Giorno con eventi</div>
         </section>
-        <section className="panel day-panel">
-          <div className="panel-heading"><div><p className="eyebrow">DETTAGLIO GIORNALIERO</p><h2>{formatItalianDate(selectedDate, { weekday: 'long', day: 'numeric', month: 'long' })}</h2></div></div>
-          {dayEvents.length ? <div className="day-event-list">{dayEvents.map((item) => <EventRow event={item} key={item.id} onDelete={onDeleteEvent} />)}</div> : <EmptyState title="Giornata libera" text="Non ci sono appuntamenti per questa data." />}
-        </section>
+        <aside className="calendar-aside">
+          <section className="panel class-picker-panel">
+            <span className="side-card-icon">⌕</span>
+            <div><p className="eyebrow">PERSONALIZZA LA VISTA</p><h2>La tua classe</h2></div>
+            <label className="side-field-label" htmlFor="calendar-class">Mostra solo gli eventi di</label>
+            <select id="calendar-class" value={selectedClass} onChange={(event) => onChangeClass(event.target.value)}>
+              <option value="all">Tutte le classi</option>
+              {classOptions.map((className) => <option key={className} value={className}>{className}</option>)}
+            </select>
+            <p className="side-card-note">{selectedClass === 'all' ? 'Seleziona la tua classe per nascondere gli altri eventi.' : `Il calendario mostra solo gli eventi della ${selectedClass}.`}</p>
+          </section>
+          <section className="panel import-panel">
+            <span className="side-card-icon upload">↥</span>
+            <p className="eyebrow">AGGIORNA IL CALENDARIO</p>
+            <h2>Carica una circolare</h2>
+            <p className="import-description">Leggo il documento e inserisco automaticamente gli appuntamenti riconosciuti.</p>
+            <label className="side-field-label" htmlFor="circular-class">Filtra questa circolare per classe <span>facoltativo</span></label>
+            <select id="circular-class" value={importClass} onChange={(event) => setImportClass(event.target.value)}>
+              <option value="">Rileva tutte le classi</option>
+              {classOptions.map((className) => <option key={className} value={className}>{className}</option>)}
+            </select>
+            <label className="upload-dropzone">
+              <input type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp" onChange={handleCircularImport} />
+              <span className="upload-drop-icon">＋</span>
+              <strong>Scegli un documento</strong>
+              <small>PDF, DOCX o immagine · max 15 MB</small>
+            </label>
+            <p className="side-card-note">Il file resta sul tuo dispositivo. Dopo l’importazione apro il primo evento trovato.</p>
+          </section>
+          <section className="panel day-panel">
+            <div className="panel-heading"><div><p className="eyebrow">IL GIORNO SELEZIONATO</p><h2>{formatItalianDate(selectedDate, { weekday: 'long', day: 'numeric', month: 'long' })}</h2></div><span className="day-count">{dayEvents.length}</span></div>
+            {dayEvents.length ? <div className="day-event-list">{dayEvents.map((item) => <EventRow event={item} key={item.id} onDelete={onDeleteEvent} />)}</div> : <EmptyState title="Nessun evento" text="Carica una circolare o scegli un altro giorno." />}
+          </section>
+        </aside>
       </div>
     </>
   );
