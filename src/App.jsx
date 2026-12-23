@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 const STORAGE_KEY = 'belluzzi-school-calendar-v1';
 const SESSION_KEY = 'belluzzi-school-calendar-session';
 const SEED_MARKER_KEY = 'belluzzi-school-calendar-seed-v1';
+const CLASS_FILTER_KEY = 'belluzzi-school-calendar-class-v1';
 const DEMO_USERS = [
   { email: 'docente@belluzzi.edu.it', password: 'docente123', name: 'Docente', role: 'Docente' },
   { email: 'studente@belluzzi.edu.it', password: 'studente123', name: 'Studente', role: 'Studente' },
@@ -43,11 +44,13 @@ const CIRCULAR_SESSIONS = [
   ['2025-05-08', '18:15', '18:45', ['1C', '3F']],
   ['2025-05-08', '18:45', '19:15', ['2L']],
 ];
+const CLASS_OPTIONS = [...new Set(CIRCULAR_SESSIONS.flatMap(([, , , classes]) => classes))].sort();
 
 const seedEvents = CIRCULAR_SESSIONS.flatMap(([date, start, end, classes]) =>
   classes.map((className) => ({
     id: `c554-${date}-${start}-${className}`,
     title: `Consiglio di classe ${className}`,
+    className,
     date,
     time: start,
     endTime: end,
@@ -97,6 +100,21 @@ function readData() {
     console.error('Impossibile leggere i dati salvati:', error);
   }
   return initialData;
+}
+
+function readClassFilter() {
+  try {
+    const stored = localStorage.getItem(CLASS_FILTER_KEY);
+    return stored === 'all' || CLASS_OPTIONS.includes(stored) ? stored : 'all';
+  } catch (error) {
+    console.error('Impossibile leggere il filtro classe:', error);
+    return 'all';
+  }
+}
+
+function getEventClass(event) {
+  if (event.className) return event.className;
+  return event.title.match(/consiglio di classe\s+([0-9][a-z](?:-[a-z])?)/i)?.[1]?.toUpperCase() ?? '';
 }
 
 function formatItalianDate(value, options = { day: 'numeric', month: 'long', year: 'numeric' }) {
@@ -156,6 +174,7 @@ function App() {
     }
   });
   const [data, setData] = useState(readData);
+  const [selectedClass, setSelectedClass] = useState(readClassFilter);
   const [activePage, setActivePage] = useState('dashboard');
   const [loginError, setLoginError] = useState('');
   const [search, setSearch] = useState('');
@@ -178,14 +197,7 @@ function App() {
     window.setTimeout(() => setToast(''), 3500);
   }
 
-  function handleLogin(event) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const match = DEMO_USERS.find(
-      (candidate) =>
-        candidate.email === String(form.get('email')).trim().toLowerCase() &&
-        candidate.password === form.get('password'),
-    );
+  function loginAs(match) {
     if (!match) {
       setLoginError('Credenziali non corrette. Usa uno dei profili dimostrativi.');
       return;
@@ -194,6 +206,24 @@ function App() {
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(safeUser));
     setUser(safeUser);
     setLoginError('');
+  }
+
+  function handleLogin(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get('email')).trim().toLowerCase();
+    const password = String(form.get('password')).trim();
+    loginAs(DEMO_USERS.find((candidate) => candidate.email === email && candidate.password === password));
+  }
+
+  function changeClassFilter(className) {
+    try {
+      localStorage.setItem(CLASS_FILTER_KEY, className);
+      setSelectedClass(className);
+    } catch (error) {
+      console.error('Salvataggio del filtro classe non riuscito:', error);
+      notify('Impossibile salvare la preferenza classe in questo browser.');
+    }
   }
 
   function handleLogout() {
@@ -211,6 +241,7 @@ function App() {
       time: String(form.get('time')),
       endTime: String(form.get('endTime')),
       type: String(form.get('type')),
+      className: String(form.get('className')),
       place: String(form.get('place')).trim(),
       description: String(form.get('description')).trim(),
     };
@@ -277,9 +308,13 @@ function App() {
             <button className="button button-primary full-width" type="submit">Accedi alla piattaforma <span aria-hidden="true">→</span></button>
           </form>
           <div className="demo-box">
-            <strong>Accesso dimostrativo</strong>
-            <span>Docente: docente@belluzzi.edu.it / docente123</span>
-            <span>Studente: studente@belluzzi.edu.it / studente123</span>
+            <strong>Entra subito con un profilo demo</strong>
+            <div className="demo-actions">
+              <button type="button" onClick={() => loginAs(DEMO_USERS[0])}>Continua come Docente</button>
+              <button type="button" onClick={() => loginAs(DEMO_USERS[1])}>Continua come Studente</button>
+            </div>
+            <span>Docente: docente@belluzzi.edu.it · docente123</span>
+            <span>Studente: studente@belluzzi.edu.it · studente123</span>
           </div>
           <p className="privacy-note">Prototipo didattico: le credenziali non proteggono dati reali.</p>
         </section>
@@ -326,6 +361,10 @@ function App() {
         <header className="topbar">
           <button className="menu-toggle" onClick={() => setMenuOpen(!menuOpen)} aria-label="Apri navigazione">☰</button>
           <div className="breadcrumb">Area personale <span>/</span> {navItems.find((item) => item.id === activePage)?.label}</div>
+          <label className="class-filter"><span>Classe</span><select value={selectedClass} onChange={(event) => changeClassFilter(event.target.value)} aria-label="Filtra gli appuntamenti per classe">
+            <option value="all">Tutte</option>
+            {CLASS_OPTIONS.map((className) => <option key={className} value={className}>{className}</option>)}
+          </select></label>
           <div className="topbar-date">{formatItalianDate(new Date().toISOString().slice(0, 10), { weekday: 'long', day: 'numeric', month: 'long' })}</div>
         </header>
 
@@ -333,14 +372,14 @@ function App() {
           {activePage === 'dashboard' && (
             <Dashboard
               user={user}
-              events={data.events}
+              events={data.events.filter((item) => selectedClass === 'all' || getEventClass(item) === selectedClass)}
               circulars={data.circulars}
               setActivePage={setActivePage}
               setSelectedCircular={setSelectedCircular}
             />
           )}
           {activePage === 'calendar' && (
-            <CalendarPage events={data.events} onAddEvent={addEvent} onDeleteEvent={deleteEvent} />
+            <CalendarPage events={data.events} selectedClass={selectedClass} onAddEvent={addEvent} onDeleteEvent={deleteEvent} />
           )}
           {activePage === 'circulars' && (
             <CircularsPage
@@ -427,15 +466,16 @@ function EventRow({ event, onDelete }) {
   );
 }
 
-function CalendarPage({ events, onAddEvent, onDeleteEvent }) {
+function CalendarPage({ events, selectedClass, onAddEvent, onDeleteEvent }) {
   const [visibleMonth, setVisibleMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [showForm, setShowForm] = useState(false);
   const monthYear = `${visibleMonth.getFullYear()}-${String(visibleMonth.getMonth() + 1).padStart(2, '0')}`;
   const days = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 0).getDate();
   const firstDay = (new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1).getDay() + 6) % 7;
-  const monthEvents = events.filter((item) => item.date.startsWith(monthYear));
-  const dayEvents = events.filter((item) => item.date === selectedDate).sort((a, b) => a.time.localeCompare(b.time));
+  const visibleEvents = events.filter((item) => selectedClass === 'all' || getEventClass(item) === selectedClass);
+  const monthEvents = visibleEvents.filter((item) => item.date.startsWith(monthYear));
+  const dayEvents = visibleEvents.filter((item) => item.date === selectedDate).sort((a, b) => a.time.localeCompare(b.time));
   function moveMonth(amount) {
     setVisibleMonth(new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + amount, 1));
   }
@@ -451,7 +491,7 @@ function CalendarPage({ events, onAddEvent, onDeleteEvent }) {
             {Array.from({ length: firstDay }, (_, index) => <div className="day-cell empty" key={`empty-${index}`} />)}
             {Array.from({ length: days }, (_, index) => {
               const date = `${monthYear}-${String(index + 1).padStart(2, '0')}`;
-              const count = events.filter((item) => item.date === date).length;
+              const count = visibleEvents.filter((item) => item.date === date).length;
               return <button key={date} className={`day-cell ${selectedDate === date ? 'day-selected' : ''} ${date === new Date().toISOString().slice(0, 10) ? 'day-today' : ''}`} onClick={() => setSelectedDate(date)} aria-label={`${index + 1} ${MONTHS[visibleMonth.getMonth()]}, ${count} appuntamenti`}>
                 <span>{index + 1}</span>{count > 0 && <i className="day-dot">{count > 3 ? '3+' : count}</i>}
               </button>;
@@ -476,6 +516,7 @@ function EventForm({ onSubmit, onCancel }) {
         <label className="span-two">Titolo<input name="title" required maxLength="120" placeholder="Es. Riunione dipartimento" /></label>
         <label>Data<input name="date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} /></label>
         <label>Tipologia<select name="type"><option>Riunione</option><option>Consiglio di classe</option><option>Attività didattica</option><option>Scadenza</option><option>Altro</option></select></label>
+        <label>Classe<select name="className" defaultValue=""><option value="">Nessuna / tutte</option>{CLASS_OPTIONS.map((className) => <option key={className} value={className}>{className}</option>)}</select></label>
         <label>Ora di inizio<input name="time" type="time" required /></label>
         <label>Ora di fine<input name="endTime" type="time" /></label>
         <label className="span-two">Luogo<input name="place" maxLength="120" placeholder="Aula, sede o link telematico" /></label>

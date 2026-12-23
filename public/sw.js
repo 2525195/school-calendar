@@ -1,4 +1,4 @@
-const CACHE_NAME = 'school-calendar-v1';
+const CACHE_NAME = 'school-calendar-v2';
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon.svg'];
 
 self.addEventListener('install', (event) => {

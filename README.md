@@ -19,6 +19,8 @@ Le credenziali sono pubbliche nel codice e non costituiscono un'autenticazione s
 ## Funzioni
 
 - Dashboard, calendario mensile e gestione appuntamenti.
+- Filtro classe persistente, applicato ai contrassegni del calendario e ai riepiloghi; i nuovi appuntamenti possono essere associati a una classe.
+- Accesso demo anche con pulsanti rapidi Docente/Studente; il modulo normalizza email e spazi ai bordi della password.
 - Archivio con ricerca e importazione di PDF testuali, DOCX, PNG, JPG/JPEG e WEBP.
 - PDF.js e Mammoth estraggono il testo; Tesseract.js applica OCR tradizionale alle immagini. Non viene usata AI generativa.
 - Esempio precaricato: circolare n. 554 del 29 aprile 2025 e i consigli di classe del 5, 7 e 8 maggio 2025, ricavati dall'allegato. La tabella riporta "08/05/24", ma il giorno della settimana e il contesto dell'anno scolastico indicano il 2025.
